@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Patrick Jane Edits — Общая лента</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #121212;
+            color: #fff;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .card {
+            background: #1e1e1e;
+            padding: 25px;
+            border-radius: 16px;
+            width: 100%;
+            max-width: 500px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            margin-bottom: 30px;
+        }
+        h1, h2 { color: #e2b04a; margin-top: 0; }
+        .step {
+            text-align: left;
+            background: #262626;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 12px;
+        }
+        .step label { display: block; font-size: 14px; color: #e2b04a; margin-bottom: 8px; font-weight: bold; }
+        input[type="file"] { width: 100%; color: #ccc; font-size: 14px; }
+        button {
+            background: #e2b04a;
+            color: #121212;
+            border: none;
+            padding: 14px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            width: 100%;
+            margin-top: 8px;
+        }
+        button:disabled { background: #555; color: #888; cursor: not-allowed; }
+        #status { margin: 15px 0; font-size: 14px; color: #e2b04a; font-weight: 500; }
+        #previewPlayer { width: 100%; border-radius: 8px; margin-top: 12px; display: none; }
+        .gallery {
+            width: 100%;
+            max-width: 800px;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+            gap: 16px;
+        }
+        .video-item {
+            background: #1e1e1e;
+            padding: 10px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+        }
+        .video-item video {
+            width: 100%;
+            border-radius: 8px;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>Детектор Патрика Джейна ☕</h1>
+    <div id="status">Настраиваю нейросеть...</div>
+
+    <div class="step">
+        <label>Загрузи свой эдит с Патриком (MP4 / WebM):</label>
+        <input type="file" id="videoUpload" accept="video/mp4,video/webm" disabled>
+    </div>
+
+    <button id="scanBtn" onclick="processAndUpload()" disabled>Проверить и опубликовать</button>
+    <video id="previewPlayer" controls muted playsinline></video>
+</div>
+
+<h2>Одобренные эдиты с Патриком</h2>
+<div class="gallery" id="gallery">Загрузка ленты...</div>
+
+<script>
+    // === НАСТРОЙКИ (ВСТАВЬ СВОЙ КЛЮЧ И ССЫЛКУ НА ФОТО) ===
+    const SUPABASE_URL = "https://" + "pbweqjwnkqhqetpizqcz.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_9mEYkrRx8fxHk-ozQpeLYg_6IyKicy8";
+    const PATRICK_PHOTO_URL = "patrick.jpg";
+    // =====================================================
+
+    const FACE_SCRIPT = "https://" + "cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js";
+    const SUPA_SCRIPT = "https://" + "cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+    const MODEL_URL = "https://" + "cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
+
+    let patrickMatcher = null;
+    let selectedFile = null;
+    let db = null;
+
+    function loadScript(src) {
+        return new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = src;
+            s.onload = resolve;
+            s.onerror = reject;
+            document.head.appendChild(s);
+        });
+    }
+
+    window.addEventListener('load', async () => {
+        const status = document.getElementById('status');
+        try {
+            await Promise.all([loadScript(FACE_SCRIPT), loadScript(SUPA_SCRIPT)]);
+            
+            db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+            loadGallery();
+
+            status.innerText = 'Загружаю нейросеть...';
+            await Promise.all([
+                faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+                faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+                faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+            ]);
+
+            status.innerText = 'Изучаю эталонное лицо Патрика...';
+            
+            // Загружаем эталонное фото с сервера с поддержкой CORS
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = PATRICK_PHOTO_URL;
+            await new Promise((resolve, reject) => {
+                img.onload = resolve;
+                img.onerror = () => reject(new Error('Не удалось загрузить фото Патрика по ссылке'));
+            });
+
+            const detection = await faceapi
+                .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+
+            if (!detection) {
+                status.innerText = '❌ На эталонном фото не видно лица! Замени фото в Supabase.';
+                return;
+            }
+
+            patrickMatcher = new faceapi.FaceMatcher(detection, 0.55);
+            status.innerText = '✅ Готово! Выбери видео для проверки.';
+            document.getElementById('videoUpload').disabled = false;
+        } catch (err) {
+            status.innerText = '❌ Ошибка: ' + err.message;
+        }
+    });
+
+    async function loadGallery() {
+        const gallery = document.getElementById('gallery');
+        const { data, error } = await db
+            .from('patrick_edits')
+            .select('*')
+            .order('id', { ascending: false });
+
+        if (error) {
+            gallery.innerText = 'Не удалось загрузить ленту (проверь ключ Supabase).';
+            return;
+        }
+
+        if (!data.length) {
+            gallery.innerText = 'Пока нет ни одного эдита. Будь первым!';
+            return;
+        }
+
+        gallery.innerHTML = data.map(item => `
+            <div class="video-item">
+                <video src="${item.video_url}" controls playsinline preload="metadata"></video>
+            </div>
+        `).join('');
+    }
+
+    document.getElementById('videoUpload').addEventListener('change', function(e) {
+        selectedFile = e.target.files[0];
+        if (selectedFile) {
+            const video = document.getElementById('previewPlayer');
+            video.src = URL.createObjectURL(selectedFile);
+            video.style.display = 'block';
+            video.onloadedmetadata = () => {
+                document.getElementById('scanBtn').disabled = !patrickMatcher;
+            };
+        }
+    });
+
+    async function processAndUpload() {
+        const video = document.getElementById('previewPlayer');
+        const btn = document.getElementById('scanBtn');
+        const status = document.getElementById('status');
+
+        btn.disabled = true;
+        const duration = video.duration;
+        const step = 0.5;
+        let currentTime = 0;
+        let patrickFound = false;
+
+        while (currentTime < duration) {
+            status.innerText = `Проверка нейросетью: ${Math.round((currentTime / duration) * 100)}%`;
+            video.currentTime = currentTime;
+            await new Promise(r => { video.onseeked = r; });
+
+            const detections = await faceapi
+                .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+                .withFaceLandmarks()
+                .withFaceDescriptors();
+
+            for (let det of detections) {
+                if (patrickMatcher.findBestMatch(det.descriptor).label !== 'unknown') {
+                    patrickFound = true;
+                    break;
+                }
+            }
+            if (patrickFound) break;
+            currentTime += step;
+        }
+
+        if (!patrickFound) {
+            status.innerText = '❌ Патрик Джейн не найден. Шрек не пройдёт!';
+            btn.disabled = false;
+            return;
+        }
+
+        status.innerText = '✅ Патрик найден! Загружаю видео на сайт...';
+        const fileName = `${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9.]/g, '_')}`;
+
+        const { error: uploadError } = await db.storage
+            .from('videos')
+            .upload(fileName, selectedFile);
+
+        if (uploadError) {
+            status.innerText = '❌ Ошибка загрузки файла: ' + uploadError.message;
+            btn.disabled = false;
+            return;
+        }
+
+        const { data: urlData } = db.storage.from('videos').getPublicUrl(fileName);
+        await db.from('patrick_edits').insert([{ video_url: urlData.publicUrl }]);
+
+        status.innerText = '🎉 Готово! Твой эдит опубликован в ленте ниже.';
+        loadGallery();
+        btn.disabled = false;
+    }
+</script>
+
+</body>
+</html>
